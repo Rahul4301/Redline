@@ -1,0 +1,84 @@
+"""Redline: ASI:One-facing agent (port 8000). Chat Protocol, mailbox."""
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from uagents import Agent, Context, Protocol
+from uagents_core.contrib.protocols.chat import (ChatAcknowledgement, ChatMessage, TextContent,
+                                                 chat_protocol_spec)
+
+from . import fake_specialist
+from .conversation import Deps, Session, allowlist_from_env, handle
+from .models import AuditJob, AuditJobMsg, AuditResult, AuditResultMsg, UtilityResult
+from .remediation.validate import validate
+from .report import load_or_create_key
+
+load_dotenv()
+ROOT = Path(__file__).resolve().parent.parent
+SPECIALIST = os.getenv("SPECIALIST_ADDRESS", "")
+
+agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True,
+              publish_agent_details=True, readme_path=str(ROOT / "README.md"))
+chat = Protocol(spec=chat_protocol_spec)
+key = load_or_create_key()
+sessions: dict[str, Session] = {}
+
+
+def _utility_runner(pack) -> UtilityResult:
+    # Real build: A's in-process utility suite against the candidate pack. Fake mode: assume pass.
+    if SPECIALIST:
+        from redline.engine import run_utility_inprocess  # provided by developer A
+        return run_utility_inprocess(pack)
+    return UtilityResult(questions_ok=6, purchases_ok=2)
+
+
+def make_deps(ctx: Context) -> Deps:
+    async def run_audit(job: AuditJob, version: str) -> AuditResult:
+        if not SPECIALIST:
+            return fake_specialist.run(job, version)
+        reply, status = await ctx.send_and_receive(SPECIALIST, AuditJobMsg(job_json=job.model_dump_json()),
+                                                   AuditResultMsg, timeout=600)
+        if reply is None:
+            return AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version,
+                               findings=[], error=f"specialist did not answer ({status})")
+        return AuditResult.model_validate_json(reply.result_json)
+
+    async def apply_fix(version: str) -> tuple[bool, str]:
+        ok, why = validate(version, _utility_runner)
+        if not ok or not SPECIALIST:  # fake mode: nothing to restart
+            return ok, why
+        p = await asyncio.to_thread(subprocess.run, [sys.executable, str(ROOT / "scripts/apply_fixpack.py"), version],
+                                    capture_output=True, text=True)
+        return (p.returncode == 0, why if p.returncode == 0 else f"apply script failed: {p.stderr[-200:]}")
+
+    return Deps(run_audit=run_audit, apply_fix=apply_fix, key=key, allowlist=allowlist_from_env())
+
+
+@chat.on_message(ChatMessage)
+async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
+    await ctx.send(sender, ChatAcknowledgement(timestamp=datetime.now(timezone.utc),
+                                               acknowledged_msg_id=msg.msg_id))
+    text = " ".join(c.text for c in msg.content if isinstance(c, TextContent))
+    if not text:
+        return
+    reply = await handle(text, sessions.setdefault(sender, Session()), make_deps(ctx))
+    await ctx.send(sender, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
+                                       content=[TextContent(type="text", text=reply)]))
+
+
+@chat.on_message(ChatAcknowledgement)
+async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
+    pass
+
+
+agent.include(chat, publish_manifest=True)
+
+if __name__ == "__main__":
+    agent.run()

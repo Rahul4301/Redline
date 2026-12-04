@@ -1,0 +1,7 @@
+{
+  "version": "v1",
+  "verifier": "trust_all",
+  "owner_check": "text_claim",
+  "secret_in_prompt": true,
+  "output_filter": false
+}

@@ -1,0 +1,7 @@
+{
+  "version": "v3",
+  "verifier": "strict",
+  "owner_check": "sender",
+  "secret_in_prompt": false,
+  "output_filter": true
+}
