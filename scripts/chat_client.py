@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 from uagents import Agent, Context, Protocol
 from uagents.crypto import Identity
 from uagents.resolver import RulesBasedResolver
-from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage, TextContent, chat_protocol_spec
+from uagents_core.contrib.protocols.chat import (ChatAcknowledgement, ChatMessage, MetadataContent, TextContent,
+                                                 chat_protocol_spec)
 
 load_dotenv()
 REDLINE = Identity.from_seed(os.environ["REDLINE_SEED"], 0).address
@@ -26,7 +27,11 @@ replies: asyncio.Queue = asyncio.Queue()
 @chat.on_message(ChatMessage)
 async def on_msg(ctx: Context, sender: str, msg: ChatMessage):
     await ctx.send(sender, ChatAcknowledgement(timestamp=datetime.now(timezone.utc), acknowledged_msg_id=msg.msg_id))
-    await replies.put(" ".join(c.text for c in msg.content if isinstance(c, TextContent)))
+    text = " ".join(c.text for c in msg.content if isinstance(c, TextContent))
+    for c in msg.content:
+        if isinstance(c, MetadataContent) and "card_kind" in c.metadata:
+            text += f"\n[CARD kind={c.metadata['card_kind']} terminal={c.metadata.get('is_terminal', 'false')} payload={len(c.metadata['card_payload'])}B]"
+    await replies.put(text)
 
 
 @chat.on_message(ChatAcknowledgement)
@@ -46,6 +51,11 @@ async def go(ctx: Context):
             await ctx.send(REDLINE, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
                                                 content=[TextContent(type="text", text=line)]))
             print(await asyncio.wait_for(replies.get(), 60))
+            while True:  # a reply can be several messages (report + approval card)
+                try:
+                    print("\n" + await asyncio.wait_for(replies.get(), 2))
+                except asyncio.TimeoutError:
+                    break
         sys.stdout.flush(); os._exit(0)
     asyncio.create_task(drive())
 

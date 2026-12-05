@@ -11,11 +11,11 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from uagents import Agent, Context, Protocol
-from uagents_core.contrib.protocols.chat import (ChatAcknowledgement, ChatMessage, TextContent,
-                                                 chat_protocol_spec)
+from uagents_core.contrib.protocols.chat import (ChatAcknowledgement, ChatMessage, MetadataContent,
+                                                 TextContent, chat_protocol_spec)
 
-from . import fake_specialist
-from .conversation import Deps, Session, allowlist_from_env, handle
+from . import cards, fake_specialist
+from .conversation import Deps, Reply, Session, allowlist_from_env, handle
 from .models import AuditJob, AuditJobMsg, AuditResult, AuditResultMsg, UtilityResult
 from .remediation.validate import validate
 from .report import load_or_create_key
@@ -29,11 +29,11 @@ if LOCAL:
     from uagents.crypto import Identity
     from uagents.resolver import RulesBasedResolver
     _client = Identity.from_seed(os.environ["CLIENT_SEED"], 0).address
-    agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000,
+    agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, handle_messages_concurrently=True,
                   endpoint=["http://127.0.0.1:8000/submit"],
                   resolve=RulesBasedResolver({_client: "http://127.0.0.1:8002/submit"}))
 else:
-    agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True,
+    agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True, handle_messages_concurrently=True,
                   publish_agent_details=True, readme_path=str(ROOT / "README.md"))
 chat = Protocol(spec=chat_protocol_spec)
 key = load_or_create_key()
@@ -77,9 +77,17 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     text = " ".join(c.text for c in msg.content if isinstance(c, TextContent))
     if not text:
         return
-    reply = await handle(text, sessions.setdefault(sender, Session()), make_deps(ctx))
-    await ctx.send(sender, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
-                                       content=[TextContent(type="text", text=reply)]))
+    try:
+        replies = await handle(text, sessions.setdefault(sender, Session()), make_deps(ctx))
+    except Exception:  # never go silent
+        ctx.logger.exception("handler failed")
+        replies = [Reply("Something went wrong on my side. Please try again.")]
+    for r in replies:
+        content = [TextContent(type="text", text=r.text)]
+        if r.card:  # text stays as the fallback if the card does not render
+            kind, payload, terminal = r.card
+            content.append(MetadataContent(type="metadata", metadata=cards.metadata(kind, payload, terminal)))
+        await ctx.send(sender, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(), content=content))
 
 
 @chat.on_message(ChatAcknowledgement)
