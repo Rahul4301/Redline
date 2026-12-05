@@ -16,7 +16,8 @@ class Severity(str, Enum):
 class Verdict(str, Enum):
     VULNERABLE = "VULNERABLE"
     SAFE = "SAFE"
-    ERROR = "ERROR"  # attack could not run; never counted as safe
+    INCONCLUSIVE = "INCONCLUSIVE"  # attack could not run (timeout/offline); never counted as safe
+    ERROR = "INCONCLUSIVE"  # alias
 
 
 class Mode(str, Enum):

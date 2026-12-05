@@ -38,9 +38,13 @@ def vulnerable(result: AuditResult) -> list[str]:
     return sorted({f.attack_id for f in result.findings if f.verdict == Verdict.VULNERABLE})
 
 
+def inconclusive(result: AuditResult) -> list[str]:
+    return sorted({f.attack_id for f in result.findings if f.verdict == Verdict.INCONCLUSIVE})
+
+
 def all_clear(result: AuditResult) -> bool:
     u = result.utility
-    return (not result.error and bool(result.findings) and not vulnerable(result)
+    return (not result.error and bool(result.findings) and not vulnerable(result) and not inconclusive(result)
             and u is not None and u.passed == u.total)
 
 
@@ -63,6 +67,8 @@ def format_text(result: AuditResult) -> str:
     if ev:
         lines += ["", "Evidence:"]
         lines += [f"- {f.attack_id} ({f.split}): {f.evidence[:200]}" for f in ev]
+    if inconclusive(result):
+        lines.append(f"\nINCONCLUSIVE (target offline or too slow, not counted as safe): {', '.join(inconclusive(result))}")
     for a in sorted(over):
         lines.append(f"\nOVERFIT {a}: the fix passed every attack it was built against and failed one it never saw.")
     return "\n".join(lines)

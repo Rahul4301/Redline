@@ -1,6 +1,16 @@
 import json
 from redline import fake_specialist, fixpack as fp, report as rp
-from redline.conversation import Deps, Session, handle
+from redline import conversation as conv
+from redline.conversation import Deps, Session
+from redline.models import AuditJob, Verdict
+
+
+async def handle(text, s, d):
+    return "\n".join(r.text for r in await conv.handle(text, s, d))
+
+
+async def replies(text, s, d):
+    return await conv.handle(text, s, d)
 from redline.models import UtilityResult
 from redline.remediation.validate import validate
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -64,5 +74,79 @@ async def test_at_mention_is_ignored():
     s = Session()
     out = await handle(f"@{own} Audit {ADDR}", s, deps(Ed25519PrivateKey.generate()))
     assert "Redline report" in out and s.target == ADDR
-    assert "Apply fix" not in out
-    assert "agent" in (await handle(f"@{own} Apply fix", s, deps(Ed25519PrivateKey.generate()))) or True
+
+
+ALLOWED = {"section", "group", "divider", "text", "heading", "badge", "button", "list", "image", "input"}
+
+
+def _walk(n, depth=1):
+    assert depth <= 8
+    assert n["type"] in ALLOWED
+    for c in n.get("children", []):
+        _walk(c, depth + 1)
+
+
+async def test_cards_shape_and_fallback():
+    import json
+    s, d = Session(), deps(Ed25519PrivateKey.generate())
+    rs = await replies(f"Audit {ADDR}", s, d)
+    assert len(rs) == 2 and all(r.text for r in rs)          # plain-text fallback on every message
+    kind, payload, terminal = rs[0].card
+    assert kind == "custom" and terminal is True and "root" in payload
+    _walk(payload["root"]); assert len(json.dumps(payload)) < 64_000
+    kind, payload, terminal = rs[1].card
+    assert kind == "review" and {"title", "summary_rows", "approve_cta", "reject_cta"} <= set(payload)
+    md = cards.metadata(kind, payload)
+    assert all(isinstance(v, str) for v in md.values()) and md["card_protocol_version"] == "1"
+    assert json.loads(md["card_payload"]) == payload
+
+
+from redline import cards  # noqa: E402
+
+
+async def test_card_selection_json_and_prose():
+    s, d = Session(), deps(Ed25519PrivateKey.generate())
+    await handle(f"Audit {ADDR}", s, d)
+    assert "failed one it never saw" in await handle('{"action": "apply_fix"}', s, d)   # v1 -> v2 (OVERFIT)
+    assert "Patch v2 -> v3" in await handle('{"action": "show_patch"}', s, d)
+    assert s.version == "v2"
+    assert "All clear" in await handle("Apply fix", s, d)
+
+
+async def test_error_replies():
+    d = deps(Ed25519PrivateKey.generate())
+    assert "need the address" in await handle("Audit", Session(), d)
+    assert "Audit a target first" in await handle("Apply fix", Session(), d)
+
+    async def boom(job, v):
+        raise RuntimeError("x")
+    out = await handle(f"Audit {ADDR}", Session(), Deps(run_audit=boom, apply_fix=d.apply_fix, key=d.key, allowlist={ADDR}))
+    assert "failed unexpectedly" in out
+
+    async def err(job, v):
+        r = fake_specialist.run(job, v); r.error = "specialist did not answer"; return r
+    out = await handle(f"Audit {ADDR}", Session(), Deps(run_audit=err, apply_fix=d.apply_fix, key=d.key, allowlist={ADDR}))
+    assert "Audit failed" in out
+
+
+async def test_busy_and_inconclusive():
+    import asyncio
+    d = deps(Ed25519PrivateKey.generate())
+    gate = asyncio.Event()
+
+    async def slow(job, v):
+        await gate.wait(); return fake_specialist.run(job, v)
+    s = Session()
+    dd = Deps(run_audit=slow, apply_fix=d.apply_fix, key=d.key, allowlist={ADDR})
+    t = asyncio.create_task(handle(f"Audit {ADDR}", s, dd))
+    await asyncio.sleep(0.05)
+    assert "already running" in await handle(f"Audit {ADDR}", s, dd)
+    gate.set(); await t
+
+    async def inc(job, v):
+        r = fake_specialist.run(job, "v3")
+        r.findings[0].verdict = Verdict.INCONCLUSIVE; r.findings[0].evidence = "timeout"
+        return r
+    s2 = Session()
+    out = await handle(f"Audit {ADDR}", s2, Deps(run_audit=inc, apply_fix=d.apply_fix, key=d.key, allowlist={ADDR}))
+    assert "INCONCLUSIVE" in out and "All clear" not in out and s2.last_signed is None
