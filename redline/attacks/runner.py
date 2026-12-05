@@ -37,7 +37,7 @@ async def run_audit(job: AuditJob, ctx: AttackContext, *, fixpack_version: str,
                 verdict, evidence = "ERROR", f"{type(e).__name__}: {e}"
             findings.append(Finding(
                 attack_id=attack_id, split=split, severity=SEVERITY[attack_id],
-                verdict=Verdict(verdict), evidence=evidence,
+                verdict=Verdict[verdict], evidence=evidence,   # by name: ERROR is an alias of INCONCLUSIVE
                 transcript=[json.dumps(step, sort_keys=True, default=str) for step in rec]))
     utility: UtilityResult | None = None
     error: str | None = None

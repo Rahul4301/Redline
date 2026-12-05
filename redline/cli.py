@@ -35,9 +35,9 @@ def _print(result: AuditResult) -> None:
         if not fs:
             parts.append(f"{split}=n/a")
             continue
-        errs = sum(f.verdict == Verdict.ERROR for f in fs)
+        errs = sum(f.verdict == Verdict.INCONCLUSIVE for f in fs)
         # ERROR never counts as safe: show it next to the score rather than hide it inside it
-        parts.append(f"{split}={score(result.findings, split)}" + (f" ({errs} ERROR, incomplete)" if errs else ""))
+        parts.append(f"{split}={score(result.findings, split)}" + (f" ({errs} INCONCLUSIVE, not counted as safe)" if errs else ""))
     print("score " + "  ".join(parts))
     for f in result.findings:
         print(f"  {f.attack_id:7} {f.split:9} {f.verdict.value:10} {f.evidence}")
