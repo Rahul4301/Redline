@@ -117,6 +117,10 @@ async def _run(s: Session, d: Deps, prefix: str = "") -> list[Reply]:
         s.busy = False
     if r.error:
         return [Reply(prefix + f"Audit failed: {r.error}. Check that the target and specialist are online and retry.")]
+    if r.fixpack_version in ("v1", "v2", "v3"):
+        # Follow the fix pack the target actually runs (A's specialist reads active.json); assuming
+        # v1 would offer a downgrade and sign the report against the wrong pack.
+        s.version = r.fixpack_version
     s.last_result = r
     out = [Reply(prefix + rp.format_text(r), ("custom", cards.findings_card(r), True))]
     if rp.all_clear(r):

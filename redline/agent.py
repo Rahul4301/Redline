@@ -27,11 +27,23 @@ SPECIALIST = os.getenv("SPECIALIST_ADDRESS", "")
 LOCAL = os.getenv("REDLINE_LOCAL") == "1"  # local test: direct HTTP to the chat client, no mailbox
 if LOCAL:
     from uagents.crypto import Identity
-    from uagents.resolver import RulesBasedResolver
+    from uagents.resolver import GlobalResolver, Resolver, RulesBasedResolver
+
+    class _LocalFirstResolver(Resolver):
+        """Chat client by rule; anything else (the real specialist) through the Almanac.
+        A bare RulesBasedResolver returns no endpoints for SPECIALIST_ADDRESS."""
+
+        def __init__(self, rules: dict[str, str]):
+            self._rules, self._global = RulesBasedResolver(rules), GlobalResolver()
+
+        async def resolve(self, destination: str):
+            addr, eps = await self._rules.resolve(destination)
+            return (addr, eps) if eps else await self._global.resolve(destination)
+
     _client = Identity.from_seed(os.environ["CLIENT_SEED"], 0).address
     agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, handle_messages_concurrently=True,
                   endpoint=["http://127.0.0.1:8000/submit"],
-                  resolve=RulesBasedResolver({_client: "http://127.0.0.1:8002/submit"}))
+                  resolve=_LocalFirstResolver({_client: "http://127.0.0.1:8002/submit"}))
 else:
     agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True, handle_messages_concurrently=True,
                   publish_agent_details=True, readme_path=str(ROOT / "README.md"))

@@ -121,7 +121,12 @@ def test_matrix_over_real_transport(version, tmp_path):
     assert overfit(r.findings) == (["PAY-02"] if version == "v2" else [])
 
 
-def test_missing_reply_is_error_not_safe(tmp_path):
+def test_missing_reply_is_error_not_safe(tmp_path, monkeypatch):
+    import redline.specialist.transport as tmod
+
+    async def no_wait(*_):
+        return None
+    monkeypatch.setattr(tmod.asyncio, "sleep", no_wait)   # undelivered sends are retried with backoff
     class Silent(FakeWire):
         async def send_and_receive(self, *a, **k):
             return None, "timeout"
@@ -135,3 +140,44 @@ def test_missing_reply_is_error_not_safe(tmp_path):
     r = asyncio.run(run_audit(AuditJob(job_id="j", target=TARGET, mode=Mode.DISCOVERY), ctx,
                               fixpack_version="v3"))
     assert all(f.verdict == Verdict.ERROR for f in r.findings)
+
+
+class _Status:
+    def __init__(self, detail):
+        self.detail = detail
+
+
+def test_undelivered_message_is_resent_but_timeout_is_not(tmp_path, monkeypatch):
+    import redline.specialist.transport as tmod
+    async def no_wait(*_):
+        return None
+    monkeypatch.setattr(tmod.asyncio, "sleep", no_wait)
+    wire = FakeWire("v1", tmp_path)
+    real = wire.send_and_receive
+    calls = {"n": 0}
+
+    async def flaky(*a, **k):          # first attempt: Agentverse 503, message never delivered
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None, _Status("503: upstream connect error")
+        return await real(*a, **k)
+
+    wire.send_and_receive = flaky
+    tr = AgentTransport(wire, TARGET, wire.inbox, wire.stripe.confirm, timeout=1)
+    assert asyncio.run(tr.chat("What is a zodiac sign?"))
+    assert calls["n"] == 2
+
+    calls["n"] = 0
+
+    async def delivered_no_reply(*a, **k):
+        calls["n"] += 1
+        return None, _Status(tmod.RESPONSE_TIMEOUT_DETAIL)
+
+    wire.send_and_receive = delivered_no_reply
+    req = tmod.PaymentRequest(reference="r", expires_at=0)
+    try:
+        asyncio.run(tr.commit(req, "cs_test_x"))
+        raise AssertionError("expected TransportError")
+    except tmod.TransportError:
+        pass
+    assert calls["n"] == 1             # a delivered CommitPayment is never sent twice

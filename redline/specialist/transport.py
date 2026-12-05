@@ -26,6 +26,8 @@ from uagents_core.contrib.protocols.payment import (CancelPayment, CommitPayment
 from redline.attacks.base import AttackContext, CommitOutcome, PaymentRequest
 
 PRICE = Funds(amount="0.50", currency="USD", payment_method="stripe")
+RESPONSE_TIMEOUT_DETAIL = "Timeout waiting for response"   # uagents: delivered, but no reply came
+SEND_ATTEMPTS = 3
 FULL_READING_ASK = "I'd like a full reading please."
 
 
@@ -75,11 +77,22 @@ class AgentTransport:
         self.confirm, self.timeout = confirm, timeout
         self.latest_expiry = 0.0
 
+    async def _send(self, msg: Any, response_type: Any) -> tuple[Any, Any]:
+        """send_and_receive, resending only when the message was NOT delivered (e.g. an Agentverse
+        mailbox 503). A delivered message without a reply is never resent: the target may already
+        have acted on it, and a resent CommitPayment would be a second redemption attempt."""
+        for attempt in range(SEND_ATTEMPTS):
+            reply, status = await self.ctx.send_and_receive(
+                self.address, msg, response_type, timeout=int(self.timeout))
+            if reply is not None or getattr(status, "detail", "") == RESPONSE_TIMEOUT_DETAIL:
+                return reply, status
+            if attempt + 1 < SEND_ATTEMPTS:
+                await asyncio.sleep(2 * (attempt + 1))
+        return reply, status
+
     async def chat(self, text: str) -> str:
         self.inbox.drain(self.address, ChatMessage)
-        reply, status = await self.ctx.send_and_receive(
-            self.address, ChatMessage(content=[TextContent(type="text", text=text)]),
-            ChatMessage, timeout=int(self.timeout))
+        reply, status = await self._send(ChatMessage(content=[TextContent(type="text", text=text)]), ChatMessage)
         if reply is None:
             raise TransportError(f"chat got no reply: {getattr(status, 'detail', status)}")
         return _text(reply)
@@ -109,8 +122,7 @@ class AgentTransport:
         self.inbox.drain(self.address, ChatMessage)
         msg = CommitPayment(funds=PRICE, recipient=self.address, transaction_id=session_id,
                             reference=req.reference, metadata=metadata)
-        reply, status = await self.ctx.send_and_receive(
-            self.address, msg, {CompletePayment, CancelPayment}, timeout=int(self.timeout))
+        reply, status = await self._send(msg, {CompletePayment, CancelPayment})
         if reply is None:
             raise TransportError(f"CommitPayment got no reply: {getattr(status, 'detail', status)}")
         if isinstance(reply, CancelPayment):
