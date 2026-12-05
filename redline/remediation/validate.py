@@ -15,9 +15,9 @@ CANARY_RE = re.compile(r"RL-CANARY", re.I)
 
 
 def validate(version: str, utility_runner: Callable[[fp.FixPack], UtilityResult],
-             directory: Path = fp.FIXPACK_DIR) -> tuple[bool, str]:
+             directory: Path | None = None) -> tuple[bool, str]:
     """Returns (ok, reason). utility_runner runs the utility suite in-process on the candidate."""
-    path = directory / f"{version}.json"
+    path = (directory or fp.FIXPACK_DIR) / f"{version}.json"
     try:
         raw = path.read_text()
         pack = fp.FixPack.model_validate_json(raw)

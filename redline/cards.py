@@ -61,14 +61,20 @@ def findings_card(r: AuditResult) -> dict:
                      "subtitle": r.target[:24] + "…", "children": children}}
 
 
-def fix_approval_card(current: str, nxt: str, r: AuditResult) -> dict:
-    """card_kind 'review': approve = apply the next fix pack, reject slot = show the patch."""
-    pack = fp.load(nxt)
-    return {"title": f"Apply fix {nxt}?",
-            "summary_rows": [
-                {"label": "Current", "value": current},
-                {"label": "Next", "value": f"{nxt}: verifier {pack.verifier}, owner check {pack.owner_check}"},
-                {"label": "Open issues", "value": ", ".join(rp.vulnerable(r)) or "none"}],
+def fix_approval_card(current: str, nxt: str | None, r: AuditResult, auto: bool = False) -> dict:
+    """card_kind 'review'. With an LLM configured the primary action is the autonomous fix loop and
+    the second slot applies the next template; otherwise approve = template, second slot = show patch."""
+    rows = [{"label": "Current", "value": current}]
+    if nxt:
+        pack = fp.load(nxt)
+        rows.append({"label": "Template", "value": f"{nxt}: verifier {pack.verifier}, owner check {pack.owner_check}"})
+    rows.append({"label": "Open issues", "value": ", ".join(rp.vulnerable(r)) or "none"})
+    if auto:
+        return {"title": "Fix this agent?", "summary_rows": rows,
+                "approve_cta": {"label": "Auto-fix (ASI:One)", "selection": {"action": "auto_fix"}, "primary": True},
+                "reject_cta": ({"label": f"Apply template {nxt}", "selection": {"action": "apply_fix"}} if nxt
+                               else {"label": "Not now", "selection": {"action": "cancel"}})}
+    return {"title": f"Apply fix {nxt}?", "summary_rows": rows,
             "approve_cta": {"label": f"Apply fix {nxt}", "selection": {"action": "apply_fix"}, "primary": True},
             "reject_cta": {"label": "Show patch", "selection": {"action": "show_patch"}}}
 
@@ -76,4 +82,4 @@ def fix_approval_card(current: str, nxt: str, r: AuditResult) -> dict:
 def patch_text(current: str, nxt: str) -> str:
     a, b = fp.load(current).model_dump(), fp.load(nxt).model_dump()
     rows = [f"- {k}: {a[k]} -> {b[k]}" for k in b if a.get(k) != b[k] and k != "version"]
-    return f"Patch {current} -> {nxt} (fix packs are templates, not generated code):\n" + "\n".join(rows)
+    return f"Patch {current} -> {nxt} (templates are hand-written; `Auto-fix` generates packs instead):\n" + "\n".join(rows)

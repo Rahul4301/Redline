@@ -6,3 +6,4 @@ targets/fixpacks/active.json
 keys/
 *.pyc
 .vscode/
+targets/fixpacks/auto-*.json

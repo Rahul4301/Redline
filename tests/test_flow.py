@@ -150,3 +150,29 @@ async def test_busy_and_inconclusive():
     s2 = Session()
     out = await handle(f"Audit {ADDR}", s2, Deps(run_audit=inc, apply_fix=d.apply_fix, key=d.key, allowlist={ADDR}))
     assert "INCONCLUSIVE" in out and "All clear" not in out and s2.last_signed is None
+
+
+async def test_interim_message_and_version_sync_and_reset():
+    d = deps(Ed25519PrivateKey.generate())
+    sent = []
+
+    async def notify(t): sent.append(t)
+
+    async def real(job, v):                      # a non-simulated target that is already on v3
+        r = fake_specialist.run(job, "v3"); r.simulated = False; return r
+    dd = Deps(run_audit=real, apply_fix=d.apply_fix, key=d.key, allowlist={ADDR}, notify=notify)
+    s = Session()
+    out = await handle(f"Audit {ADDR}", s, dd)
+    assert sent and "Running" in sent[0] and "Running" not in out   # progress sent first, not repeated in report
+    assert s.version == "v3" and "All clear" in out                  # version taken from the target, not assumed v1
+    assert "reset to fix pack v1" in await handle("reset demo", s, dd) and s.version == "v1"
+
+
+async def test_apply_and_reset_refused_while_busy():
+    applied = []
+    d = deps(Ed25519PrivateKey.generate())
+    d.apply_fix = lambda v: (applied.append(v), (True, "ok"))[1]
+    s = Session(target=ADDR, version="v2", busy=True)
+    assert "already running" in (await handle("Apply fix", s, d))
+    assert "already running" in (await handle("reset demo", s, d))
+    assert applied == [] and s.version == "v2"

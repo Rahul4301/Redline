@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""apply_fixpack.py <v1|v2|v3> [--no-restart]
+"""apply_fixpack.py <v1|v2|v3|auto-rN> [--no-restart]
 
 Uses B's redline.remediation.validate (schema, no canary, utility suite on the
 candidate), then copies the pack to targets/fixpacks/active.json atomically and
@@ -43,9 +43,11 @@ def apply(version: str, directory: Path = fp.FIXPACK_DIR, restart: bool = True) 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("version", choices=["v1", "v2", "v3"])
+    ap.add_argument("version")
     ap.add_argument("--no-restart", action="store_true")
     args = ap.parse_args()
+    if not fp.VERSION_RE.match(args.version):
+        ap.error("version must be v1, v2, v3 or auto-rN (a pack written by the fix loop)")
     try:
         print(apply(args.version, restart=not args.no_restart))
     except ApplyError as e:

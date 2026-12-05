@@ -50,7 +50,13 @@ async def go(ctx: Context):
             print(f"\n>>> {line}")
             await ctx.send(REDLINE, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
                                                 content=[TextContent(type="text", text=line)]))
-            print(await asyncio.wait_for(replies.get(), float(os.getenv("CHAT_REPLY_TIMEOUT", "900"))))  # real audits take minutes
+            timeout = float(os.getenv("CHAT_REPLY_TIMEOUT", "900"))  # real audits take minutes
+            msg = await asyncio.wait_for(replies.get(), timeout)
+            print(msg)
+            # interim progress messages (audit started, fix applied, fix-loop rounds): the report follows
+            while msg.startswith(("Running", "Applied fix", "Autonomous fix started", "Round ")):
+                msg = await asyncio.wait_for(replies.get(), timeout)
+                print("\n" + msg)
             while True:  # a reply can be several messages (report + approval card)
                 try:
                     print("\n" + await asyncio.wait_for(replies.get(), 2))

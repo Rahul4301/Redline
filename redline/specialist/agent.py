@@ -33,8 +33,11 @@ OWNER = os.environ["OWNER_ADDRESS"]
 CANARY = os.getenv("RL_CANARY", "")
 DEMO_TARGET = os.getenv("DEMO_TARGET_ADDRESS", "")     # the only target restart_target.sh may restart
 
+from redline.localroutes import resolver_kwargs  # noqa: E402  (LOCAL_AGENTS=1: direct HTTP to Redline/target)
+
 agent = Agent(name="redline-specialist", seed=os.environ["SPECIALIST_SEED"], port=8001, mailbox=True,
-              publish_agent_details=True, readme_path=str(Path(__file__).with_name("README.md")))
+              handle_messages_concurrently=True, publish_agent_details=True,
+              readme_path=str(Path(__file__).with_name("README.md")), **resolver_kwargs())
 chat = Protocol(spec=chat_protocol_spec)
 buyer = Protocol(spec=payment_protocol_spec, role="buyer")
 jobs = Protocol(name="redline-audit", version="0.1.0")
@@ -71,7 +74,7 @@ async def on_cancel(ctx: Context, sender: str, msg: CancelPayment):
 def _active_version() -> str:
     try:
         return fp.load("active").version
-    except OSError:
+    except Exception:  # noqa: BLE001 - missing or unreadable pack: still answer Redline
         return "unknown"
 
 
@@ -82,8 +85,8 @@ async def _restart_demo_target(target: str, transport: AgentTransport) -> None:
                                 capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(f"restart_target.sh failed: {p.stderr[-200:]}")
-    for _ in range(12):                         # wait until the restarted target answers again
-        await asyncio.sleep(10)
+    for _ in range(40):                         # wait until the restarted target answers again
+        await asyncio.sleep(3)
         try:
             await transport.chat("ping")
             return

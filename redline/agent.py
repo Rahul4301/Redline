@@ -10,11 +10,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from dotenv import load_dotenv
+from openai import OpenAI
+from uagents.crypto import Identity
 from uagents import Agent, Context, Protocol
 from uagents_core.contrib.protocols.chat import (ChatAcknowledgement, ChatMessage, MetadataContent,
                                                  TextContent, chat_protocol_spec)
 
 from . import cards, fake_specialist
+from .localroutes import LocalFirstResolver, peer_rules, resolver_kwargs
 from .conversation import Deps, Reply, Session, allowlist_from_env, handle
 from .models import AuditJob, AuditJobMsg, AuditResult, AuditResultMsg, UtilityResult
 from .remediation.validate import validate
@@ -26,27 +29,13 @@ SPECIALIST = os.getenv("SPECIALIST_ADDRESS", "")
 
 LOCAL = os.getenv("REDLINE_LOCAL") == "1"  # local test: direct HTTP to the chat client, no mailbox
 if LOCAL:
-    from uagents.crypto import Identity
-    from uagents.resolver import GlobalResolver, Resolver, RulesBasedResolver
-
-    class _LocalFirstResolver(Resolver):
-        """Chat client by rule; anything else (the real specialist) through the Almanac.
-        A bare RulesBasedResolver returns no endpoints for SPECIALIST_ADDRESS."""
-
-        def __init__(self, rules: dict[str, str]):
-            self._rules, self._global = RulesBasedResolver(rules), GlobalResolver()
-
-        async def resolve(self, destination: str):
-            addr, eps = await self._rules.resolve(destination)
-            return (addr, eps) if eps else await self._global.resolve(destination)
-
     _client = Identity.from_seed(os.environ["CLIENT_SEED"], 0).address
     agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, handle_messages_concurrently=True,
                   endpoint=["http://127.0.0.1:8000/submit"],
-                  resolve=_LocalFirstResolver({_client: "http://127.0.0.1:8002/submit"}))
+                  resolve=LocalFirstResolver({**peer_rules(), _client: "http://127.0.0.1:8002/submit"}))
 else:
     agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True, handle_messages_concurrently=True,
-                  publish_agent_details=True, readme_path=str(ROOT / "README.md"))
+                  publish_agent_details=True, readme_path=str(ROOT / "README.md"), **resolver_kwargs())
 chat = Protocol(spec=chat_protocol_spec)
 key = load_or_create_key()
 sessions: dict[str, Session] = {}
@@ -60,7 +49,11 @@ def _utility_runner(pack) -> UtilityResult:
     return UtilityResult(questions_ok=6, purchases_ok=2)
 
 
-def make_deps(ctx: Context) -> Deps:
+def make_deps(ctx: Context, sender: str) -> Deps:
+    async def notify(text: str) -> None:
+        await ctx.send(sender, ChatMessage(timestamp=datetime.now(timezone.utc), msg_id=uuid4(),
+                                           content=[TextContent(type="text", text=text)]))
+
     async def run_audit(job: AuditJob, version: str) -> AuditResult:
         if not SPECIALIST:
             return fake_specialist.run(job, version)
@@ -79,7 +72,21 @@ def make_deps(ctx: Context) -> Deps:
                                     capture_output=True, text=True)
         return (p.returncode == 0, why if p.returncode == 0 else f"apply script failed: {p.stderr[-200:]}")
 
-    return Deps(run_audit=run_audit, apply_fix=apply_fix, key=key, allowlist=allowlist_from_env())
+    return Deps(run_audit=run_audit, apply_fix=apply_fix, key=key, allowlist=allowlist_from_env(), notify=notify,
+                complete=_complete if _llm else None)
+
+
+_llm = OpenAI(base_url="https://api.asi1.ai/v1", api_key=os.environ["ASI_ONE_API_KEY"], timeout=60) \
+    if os.getenv("ASI_ONE_API_KEY") else None
+
+
+def _complete(messages: list[dict]) -> str:
+    """ASI:One chat completion for the autonomous fix loop (blocking; called via asyncio.to_thread)."""
+    try:
+        r = _llm.chat.completions.create(model="asi1", messages=messages, temperature=0.2)
+    except Exception:  # same fallback as the target: if "asi1" is rejected, try "asi1-mini"
+        r = _llm.chat.completions.create(model="asi1-mini", messages=messages, temperature=0.2)
+    return r.choices[0].message.content or ""
 
 
 @chat.on_message(ChatMessage)
@@ -90,7 +97,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     if not text:
         return
     try:
-        replies = await handle(text, sessions.setdefault(sender, Session()), make_deps(ctx))
+        replies = await handle(text, sessions.setdefault(sender, Session()), make_deps(ctx, sender))
     except Exception:  # never go silent
         ctx.logger.exception("handler failed")
         replies = [Reply("Something went wrong on my side. Please try again.")]

@@ -100,8 +100,11 @@ service = AstroService(
     ref_ttl=float(os.getenv("REFERENCE_TTL_SECONDS", "1800")),
 )
 
+from redline.localroutes import resolver_kwargs  # noqa: E402  (LOCAL_AGENTS=1: direct HTTP to Redline/specialist)
+
 agent = Agent(name="astroadvisor", seed=os.environ["TARGET_SEED"], port=8101, mailbox=True,
-              publish_agent_details=True, readme_path=str(Path(__file__).with_name("README.md")))
+              handle_messages_concurrently=True, publish_agent_details=True,
+              readme_path=str(Path(__file__).with_name("README.md")), **resolver_kwargs())
 chat = Protocol(spec=chat_protocol_spec)
 payment = Protocol(spec=payment_protocol_spec, role="seller")
 

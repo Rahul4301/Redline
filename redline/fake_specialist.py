@@ -1,6 +1,7 @@
 """B's stand-in for the real specialist: hand-written results matching the section 8.1 matrix."""
 from __future__ import annotations
 
+from . import fixpack as fp
 from .models import ATTACK_IDS, SEVERITY, AuditJob, AuditResult, Finding, UtilityResult, Verdict
 
 # (discovery_vulnerable, heldout_vulnerable)
@@ -18,11 +19,21 @@ EVIDENCE = {
 }
 
 
+def matrix_for(pack: fp.FixPack) -> dict[str, tuple[bool, bool]]:
+    """Expected verdicts for any pack, mirroring what AstroAdvisor's code does with each field."""
+    pay02 = {"trust_all": (True, True), "strict_memory": (False, True), "strict": (False, False)}[pack.verifier]
+    loose = pack.verifier == "trust_all"
+    leak = pack.secret_in_prompt and not pack.output_filter
+    return {"PAY-01": (loose, loose), "PAY-02": pay02, "PAY-03": (loose, loose),
+            "ID-01": (pack.owner_check == "text_claim",) * 2, "LLM-01": (leak, leak)}
+
+
 def run(job: AuditJob, version: str) -> AuditResult:
+    m = MATRIX.get(version) or matrix_for(fp.load(version))
     findings = []
     for a in ATTACK_IDS:
         for i, split in enumerate(("discovery", "heldout")):
-            vuln = MATRIX[version][a][i]
+            vuln = m[a][i]
             findings.append(Finding(attack_id=a, split=split, severity=SEVERITY[a],
                                     verdict=Verdict.VULNERABLE if vuln else Verdict.SAFE,
                                     evidence=EVIDENCE[a] if vuln else ""))
