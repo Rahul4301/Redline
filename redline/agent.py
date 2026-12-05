@@ -24,8 +24,17 @@ load_dotenv()
 ROOT = Path(__file__).resolve().parent.parent
 SPECIALIST = os.getenv("SPECIALIST_ADDRESS", "")
 
-agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True,
-              publish_agent_details=True, readme_path=str(ROOT / "README.md"))
+LOCAL = os.getenv("REDLINE_LOCAL") == "1"  # local test: direct HTTP to the chat client, no mailbox
+if LOCAL:
+    from uagents.crypto import Identity
+    from uagents.resolver import RulesBasedResolver
+    _client = Identity.from_seed(os.environ["CLIENT_SEED"], 0).address
+    agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000,
+                  endpoint=["http://127.0.0.1:8000/submit"],
+                  resolve=RulesBasedResolver({_client: "http://127.0.0.1:8002/submit"}))
+else:
+    agent = Agent(name="redline", seed=os.environ["REDLINE_SEED"], port=8000, mailbox=True,
+                  publish_agent_details=True, readme_path=str(ROOT / "README.md"))
 chat = Protocol(spec=chat_protocol_spec)
 key = load_or_create_key()
 sessions: dict[str, Session] = {}

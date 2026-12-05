@@ -13,7 +13,7 @@ from . import fixpack as fp
 from . import report as rp
 from .models import AuditJob, AuditResult, Mode
 
-ADDR_RE = re.compile(r"agent1q[a-z0-9]{20,}")
+ADDR_RE = re.compile(r"(?<![@\w])agent1q[a-z0-9]{20,}")  # skip @mentions of agents
 
 
 @dataclass
@@ -42,6 +42,8 @@ async def _call(f, *a):
 
 async def handle(text: str, s: Session, d: Deps) -> str:
     t = text.strip()
+    low = t.lower()
+    t = re.sub(r"@agent1q[a-z0-9]+", "", t).strip()
     low = t.lower()
     m = ADDR_RE.search(t)
     if "audit" in low and m:

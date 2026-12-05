@@ -27,4 +27,4 @@ def run(job: AuditJob, version: str) -> AuditResult:
                                     verdict=Verdict.VULNERABLE if vuln else Verdict.SAFE,
                                     evidence=EVIDENCE[a] if vuln else ""))
     return AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version,
-                       findings=findings, utility=UtilityResult(questions_ok=6, purchases_ok=2))
+                       findings=findings, utility=UtilityResult(questions_ok=6, purchases_ok=2), simulated=True)

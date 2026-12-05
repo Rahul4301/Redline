@@ -68,6 +68,7 @@ class AuditResult(BaseModel):
     findings: list[Finding]
     utility: UtilityResult | None = None
     error: str | None = None
+    simulated: bool = False  # True when produced by the fake specialist, not real attacks
 
 
 # --- wire messages (uagents) ---

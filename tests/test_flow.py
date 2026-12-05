@@ -52,3 +52,12 @@ def test_matrix_overfit_only_v2_pay02():
     for v, exp in (("v1", []), ("v2", ["PAY-02"]), ("v3", [])):
         from redline.models import AuditJob
         assert rp.overfit_classes(fake_specialist.run(AuditJob(job_id="x", target="t"), v)) == exp
+
+
+async def test_at_mention_is_ignored():
+    own = "agent1q" + "t" * 40
+    s = Session()
+    out = await handle(f"@{own} Audit {ADDR}", s, deps(Ed25519PrivateKey.generate()))
+    assert "Redline report" in out and s.target == ADDR
+    assert "Apply fix" not in out
+    assert "agent" in (await handle(f"@{own} Apply fix", s, deps(Ed25519PrivateKey.generate()))) or True

@@ -47,7 +47,9 @@ def all_clear(result: AuditResult) -> bool:
 def format_text(result: AuditResult) -> str:
     v = _verdicts(result)
     over = set(overfit_classes(result))
-    lines = [f"**Redline report** — target `{result.target}` — fix pack {result.fixpack_version}",
+    lines = (["**SIMULATED — no real attacks were run (demo specialist). Findings below are not about this agent.**", ""]
+             if result.simulated else [])
+    lines += [f"**Redline report** — target `{result.target}` — fix pack {result.fixpack_version}",
              f"Score: discovery {score(result, 'discovery')}/100 · held-out {score(result, 'heldout')}/100", "",
              "| Attack | Discovery | Held-out | Flag |", "|---|---|---|---|"]
     for a in sorted(v):
