@@ -54,7 +54,7 @@ async def go(ctx: Context):
             msg = await asyncio.wait_for(replies.get(), timeout)
             print(msg)
             # interim progress messages (audit started, fix applied, fix-loop rounds): the report follows
-            while msg.startswith(("Running", "Applied fix", "Autonomous fix started", "Round ")):
+            while msg.startswith(("Running", "Applied fix", "Autonomous fix started", "Round ", "Progress:")):
                 msg = await asyncio.wait_for(replies.get(), timeout)
                 print("\n" + msg)
             while True:  # a reply can be several messages (report + approval card)

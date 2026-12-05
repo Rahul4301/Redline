@@ -164,7 +164,8 @@ async def test_interim_message_and_version_sync_and_reset():
     s = Session()
     out = await handle(f"Audit {ADDR}", s, dd)
     assert sent and "Running" in sent[0] and "Running" not in out   # progress sent first, not repeated in report
-    assert s.version == "v3" and "All clear" in out                  # version taken from the target, not assumed v1
+    assert s.version == "v3" and "PRELIMINARY" in out and "All clear" not in out  # version from the target; no clearance yet
+    assert "All clear" in await handle("Verify", s, dd)              # full regression on the target's pack
     assert "reset to fix pack v1" in await handle("reset demo", s, dd) and s.version == "v1"
 
 

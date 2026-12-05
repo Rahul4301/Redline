@@ -10,6 +10,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,10 +19,10 @@ from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage
 from uagents_core.contrib.protocols.payment import (CancelPayment, CompletePayment, RequestPayment,
                                                     payment_protocol_spec)
 
-from redline import fixpack as fp
+from redline import fixpack as fp, pack_guard
 from redline.allowlist import NotAllowlisted, require_allowlisted
-from redline.attacks.runner import run_audit
-from redline.models import AuditJob, AuditJobMsg, AuditResult, AuditResultMsg
+from redline.attacks.runner import plan, run_audit
+from redline.models import AuditJob, AuditJobMsg, AuditProgressMsg, AuditResult, AuditResultMsg
 from redline.specialist.transport import AgentTransport, Inbox, build_context, stripe_confirmer
 from targets.astroadvisor.config import assert_test_mode
 
@@ -71,11 +72,13 @@ async def on_cancel(ctx: Context, sender: str, msg: CancelPayment):
     inbox.put(sender, msg)
 
 
-def _active_version() -> str:
+def _active() -> tuple[str, str]:
+    """(version, sha256) of the target's active pack; ("unknown", "") if it cannot be read."""
     try:
-        return fp.load("active").version
+        pack = fp.load("active")
+        return pack.version, fp.sha256(pack)
     except Exception:  # noqa: BLE001 - missing or unreadable pack: still answer Redline
-        return "unknown"
+        return "unknown", ""
 
 
 async def _restart_demo_target(target: str, transport: AgentTransport) -> None:
@@ -96,23 +99,53 @@ async def _restart_demo_target(target: str, transport: AgentTransport) -> None:
 
 
 async def _run_job(ctx: Context, reply_to: str, job: AuditJob) -> None:
+    t0 = time.monotonic()
     async with busy:
-        version = _active_version()
+        version, sha = _active()
+        seq = 0
+
+        async def progress(stage: str, done: int, total: int, status: str = "running", error: str | None = None):
+            nonlocal seq
+            msg = AuditProgressMsg(job_id=job.job_id, target=job.target, fixpack_version=version, fixpack_sha256=sha,
+                                   seq=seq, stage=stage, completed=done, total=total,
+                                   elapsed_s=round(time.monotonic() - t0, 1), status=status, error=error)
+            seq += 1
+            try:
+                await ctx.send(reply_to, msg)
+            except Exception:  # noqa: BLE001 - progress is best effort
+                ctx.logger.warning(f"progress {job.job_id} seq={msg.seq} not sent")
+
+        def fail(err: str) -> AuditResult:
+            return AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version, findings=[],
+                               error=err, mode=job.mode, fixpack_sha256=sha or None)
         try:
             require_allowlisted(job.target)
-            transport = AgentTransport(ctx, job.target, inbox, stripe_confirmer(STRIPE_KEY))
+            # Shared lock: apply_fixpack.py cannot swap active.json while this audit runs.
+            async with pack_guard.shared():
+                version, sha = _active()
+                if job.expected_sha256 and sha != job.expected_sha256:
+                    result = fail(f"fix pack mismatch: Redline expected {job.expected_version} "
+                                  f"({job.expected_sha256[:12]}…), target runs {version} ({sha[:12]}…)")
+                else:
+                    transport = AgentTransport(ctx, job.target, inbox, stripe_confirmer(STRIPE_KEY))
 
-            async def restart() -> None:
-                await _restart_demo_target(job.target, transport)
+                    async def restart() -> None:
+                        await _restart_demo_target(job.target, transport)
 
-            actx = build_context(transport, owner_address=OWNER, canary=CANARY, restart=restart)
-            result = await run_audit(job, actx, fixpack_version=version)
+                    actx = build_context(transport, owner_address=OWNER, canary=CANARY, restart=restart)
+                    result = await run_audit(job, actx, fixpack_version=version, progress=progress,
+                                             fixpack_sha256=sha)
+                    if _active()[1] != sha:   # pack changed under the audit despite the lock: invalidate
+                        result = fail(f"fix pack changed during the audit (started on {version})")
         except NotAllowlisted as e:
-            result = AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version,
-                                 findings=[], error=str(e))
+            result = fail(str(e))
         except Exception as e:  # noqa: BLE001 - always answer Redline
-            result = AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version,
-                                 findings=[], error=f"{type(e).__name__}: {e}")
+            result = fail(f"{type(e).__name__}: {e}")
+        n = len(plan(job.mode))
+        await progress("done", n if not result.error else 0, n,
+                       status="error" if result.error else "done", error=result.error)
+        ctx.logger.info(f"audit {job.job_id} finished in {time.monotonic() - t0:.1f}s "
+                        f"pack={version} error={result.error!r}")
         # Same ctx => same session as the incoming job, so Redline's send_and_receive resolves.
         await ctx.send(reply_to, AuditResultMsg(result_json=result.model_dump_json()))
 

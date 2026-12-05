@@ -31,14 +31,16 @@ def findings_card(r: AuditResult) -> dict:
     for f in r.findings:
         if f.verdict == Verdict.VULNERABLE:
             sev[str(getattr(f.severity, "value", f.severity))] += 1
+    prelim = rp.status(r) == "PRELIMINARY"
     children: list[dict] = [{"type": "group", "direction": "row", "gap": 8, "children": [
         {"type": "badge", "label": f"Discovery {rp.score(r, 'discovery')}/100",
          "variant": "danger" if rp.score(r, "discovery") < 100 else "success"},
-        {"type": "badge", "label": f"Held-out {rp.score(r, 'heldout')}/100",
-         "variant": "danger" if rp.score(r, "heldout") < 100 else "success"},
+        *([] if prelim else [{"type": "badge", "label": f"Held-out {rp.score(r, 'heldout')}/100",
+                              "variant": "danger" if rp.score(r, "heldout") < 100 else "success"}]),
         {"type": "badge", "label": f"{sev['CRITICAL']} critical", "variant": "danger" if sev["CRITICAL"] else "success"},
         {"type": "badge", "label": f"{sev['HIGH']} high", "variant": "warning" if sev["HIGH"] else "success"},
-    ]}]
+    ]}, {"type": "badge", "label": f"Status: {rp.status(r)}" + (" (discovery only, no clearance)" if prelim else ""),
+         "variant": "success" if rp.status(r) == "CLEAR" else "warning"}]
     if r.simulated:
         children.append({"type": "badge", "label": "SIMULATED: no real attacks run", "variant": "warning"})
     safe = []

@@ -36,6 +36,9 @@ class AuditJob(BaseModel):
     job_id: str
     target: str
     mode: Mode = Mode.REGRESSION
+    # Pinning: when set, the specialist refuses to run unless the target's active pack matches.
+    expected_version: str | None = None
+    expected_sha256: str | None = None
 
 
 class Finding(BaseModel):
@@ -70,6 +73,8 @@ class AuditResult(BaseModel):
     utility: UtilityResult | None = None
     error: str | None = None
     simulated: bool = False  # True when produced by the fake specialist, not real attacks
+    mode: Mode | None = None              # the mode that produced this result (None: older specialist)
+    fixpack_sha256: str | None = None     # sha256 of the active pack the audit ran against
 
 
 # --- wire messages (uagents) ---
@@ -79,3 +84,18 @@ class AuditJobMsg(Model):
 
 class AuditResultMsg(Model):
     result_json: str
+
+
+class AuditProgressMsg(Model):
+    """Specialist -> Redline while a job runs. Stage names carry attack IDs only, never payloads."""
+    job_id: str
+    target: str
+    fixpack_version: str
+    fixpack_sha256: str
+    seq: int                 # monotonic per job, starts at 0
+    stage: str               # e.g. "discovery PAY-02", "utility", "done"
+    completed: int
+    total: int
+    elapsed_s: float
+    status: str = "running"  # running | done | error
+    error: str | None = None

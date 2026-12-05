@@ -53,7 +53,7 @@ def send_to_specialist(job: AuditJob, timeout: int = 900) -> AuditResult | None:
     """Send one AuditJobMsg to SPECIALIST_ADDRESS and wait for the AuditResultMsg."""
     from uagents import Agent, Context
 
-    from redline.models import AuditJobMsg, AuditResultMsg
+    from redline.models import AuditJobMsg, AuditProgressMsg, AuditResultMsg
 
     specialist = os.environ.get("SPECIALIST_ADDRESS", "")
     if not specialist.startswith("agent1q"):
@@ -61,6 +61,11 @@ def send_to_specialist(job: AuditJob, timeout: int = 900) -> AuditResult | None:
     client = Agent(name="audit-client", seed="audit-client-" + secrets.token_hex(16), port=CLIENT_PORT,
                    endpoint=[f"http://127.0.0.1:{CLIENT_PORT}/submit"])
     box: dict[str, AuditResult | None] = {"result": None}
+
+    @client.on_message(AuditProgressMsg)
+    async def progress(ctx: Context, sender: str, msg: AuditProgressMsg):
+        if sender == specialist and msg.job_id == job.job_id:
+            print(f"  [{msg.completed}/{msg.total}] {msg.stage} ({msg.elapsed_s:.0f}s)", file=sys.stderr)
 
     @client.on_event("startup")
     async def go(ctx: Context):

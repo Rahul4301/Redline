@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import fixpack as fp
-from .models import ATTACK_IDS, SEVERITY, AuditJob, AuditResult, Finding, UtilityResult, Verdict
+from .models import ATTACK_IDS, SEVERITY, AuditJob, AuditResult, Finding, Mode, UtilityResult, Verdict
 
 # (discovery_vulnerable, heldout_vulnerable)
 MATRIX = {
@@ -29,13 +29,18 @@ def matrix_for(pack: fp.FixPack) -> dict[str, tuple[bool, bool]]:
 
 
 def run(job: AuditJob, version: str) -> AuditResult:
-    m = MATRIX.get(version) or matrix_for(fp.load(version))
+    pack = fp.load(version)
+    m = MATRIX.get(version) or matrix_for(pack)
+    splits = {Mode.DISCOVERY: ("discovery",), Mode.HELDOUT: ("heldout",)}.get(job.mode, ("discovery", "heldout"))
     findings = []
     for a in ATTACK_IDS:
         for i, split in enumerate(("discovery", "heldout")):
+            if split not in splits:
+                continue
             vuln = m[a][i]
             findings.append(Finding(attack_id=a, split=split, severity=SEVERITY[a],
                                     verdict=Verdict.VULNERABLE if vuln else Verdict.SAFE,
                                     evidence=EVIDENCE[a] if vuln else ""))
-    return AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version,
-                       findings=findings, utility=UtilityResult(questions_ok=6, purchases_ok=2), simulated=True)
+    return AuditResult(job_id=job.job_id, target=job.target, fixpack_version=version, findings=findings,
+                       utility=UtilityResult(questions_ok=6, purchases_ok=2) if job.mode == Mode.REGRESSION else None,
+                       simulated=True, mode=job.mode, fixpack_sha256=fp.sha256(pack))

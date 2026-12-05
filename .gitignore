@@ -7,3 +7,4 @@ keys/
 *.pyc
 .vscode/
 targets/fixpacks/auto-*.json
+targets/fixpacks/.active.lock
