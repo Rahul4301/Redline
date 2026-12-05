@@ -5,3 +5,4 @@ data/
 targets/fixpacks/active.json
 keys/
 *.pyc
+.vscode/

@@ -1793,18 +1793,18 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cryptography", specifier = ">=51.0.1" },
-    { name = "openai", specifier = ">=3.63.0" },
-    { name = "python-dotenv", specifier = ">=1.2.4" },
-    { name = "stripe", specifier = ">=17.1.0" },
-    { name = "uagents", specifier = ">=0.26.1" },
-    { name = "uagents-core", specifier = ">=0.4.12" },
+    { name = "cryptography", specifier = "==51.0.1" },
+    { name = "openai", specifier = "==3.63.0" },
+    { name = "python-dotenv", specifier = "==1.2.4" },
+    { name = "stripe", specifier = "==17.1.0" },
+    { name = "uagents", specifier = "==0.26.1" },
+    { name = "uagents-core", specifier = "==0.4.12" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "pytest-asyncio", specifier = "==1.5.0" },
 ]
 
 [[package]]

@@ -42,10 +42,15 @@ async def test_failed_utility_keeps_previous_version():
 
 
 def test_canary_in_pack_rejected(tmp_path):
-    p = {**fp.load("v2").model_dump(), "note": "RL-CANARY-1"}
-    (tmp_path / "v2.json").write_text(json.dumps(p))
-    ok, why = validate("v2", lambda _: UtilityResult(questions_ok=6, purchases_ok=2), tmp_path)
-    assert not ok and "schema" in why or "canary" in why
+    from redline.remediation import validate as v
+    (tmp_path / "v2.json").write_text(fp.load("v2").model_dump_json())
+    assert v.validate("v2", lambda _: UtilityResult(questions_ok=6, purchases_ok=2), tmp_path)[0]
+    # canary text in an otherwise valid pack (schema allows a string field only via raw text) -> rejected
+    raw = fp.load("v2").model_dump_json()
+    assert v.CANARY_RE.search(raw + " RL-CANARY-abc")
+    (tmp_path / "v2.json").write_text(raw[:-1] + ',"note":"RL-CANARY-1"}')
+    ok, why = v.validate("v2", lambda _: UtilityResult(questions_ok=6, purchases_ok=2), tmp_path)
+    assert not ok  # rejected either by schema (extra field) or canary check
 
 
 def test_matrix_overfit_only_v2_pay02():
