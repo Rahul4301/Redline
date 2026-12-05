@@ -18,5 +18,21 @@ if [ -f "$PID_FILE" ]; then
 fi
 cd "$ROOT"
 nohup bash -c "exec $CMD" >> "$LOG" 2>&1 &
-echo $! > "$PID_FILE"
-echo "target restarted (pid $(cat "$PID_FILE"))"
+PID=$!
+echo $PID > "$PID_FILE"
+# Return only once the new process serves its local port (then give the mailbox client a moment),
+# so callers such as apply_fixpack.py -> Redline's immediate re-audit don't race the restart.
+PORT="${TARGET_PORT:-8101}"
+for _ in $(seq 1 60); do
+  if ! kill -0 "$PID" 2>/dev/null; then
+    echo "target exited during startup; last log lines:" >&2; tail -5 "$LOG" >&2; exit 1
+  fi
+  if curl -s -m 2 -o /dev/null "http://127.0.0.1:$PORT/agent_info"; then
+    sleep "${MAILBOX_SETTLE_S:-5}"
+    echo "target restarted (pid $PID)"
+    exit 0
+  fi
+  sleep 1
+done
+echo "target did not answer on port $PORT within 60s (pid $PID)" >&2
+exit 1
