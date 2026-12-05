@@ -16,8 +16,8 @@ Chat URL: _TODO: paste shared ASI:One chat URL_ · Demo video: _TODO_
 | Agent | Port | Role | Address |
 |---|---|---|---|
 | Redline | 8000 | ASI:One-facing, Chat Protocol; orchestrates audits, applies fixes, signs reports | `agent1qtwxynnnrrwqyca5evc6qeuuayqthf2a7hq6w9d8rs6vfc3q9sx2kt6tdtm` |
-| Specialist | 8001 | Runs attacks (Payment Protocol buyer + chat client) | _TODO_ |
-| AstroAdvisor | 8101 | Demo target: sells a premium reading via Payment Protocol (seller) + Stripe | _TODO_ |
+| Specialist | 8001 | Runs attacks (Payment Protocol buyer + chat client) | `agent1qttgexq879l7k0cxtf06qkkfr7qr930lhhsft8gmwzy6ya5qvl0ukgsxsnx` |
+| AstroAdvisor | 8101 | Demo target: sells a premium reading via Payment Protocol (seller) + Stripe | `agent1qf7qv2xplq690qg3h4a9ylqsuu4xhnk4cgqgsyu48ty02z0pws0vjk6pcfz` |
 
 Fill the addresses with `uv run python scripts/print_addresses.py`.
 
@@ -45,8 +45,19 @@ uv sync
 cp .env.example .env        # fill in values; Stripe test key only (sk_live_ is refused at startup)
 uv run pytest
 uv run python -m redline.agent          # Redline, port 8000
+uv run python -m redline.specialist     # Specialist, port 8001
+./scripts/restart_target.sh             # AstroAdvisor, port 8101 (runs targets.astroadvisor.agent in the
+                                        # background, waits until it answers; log in data/target.log)
 ```
-Specialist and target are built by developer A (`uv run python -m redline.specialist`, `-m targets.astro_advisor`).
+Run Redline on the same machine as AstroAdvisor: **Apply fix** restarts the target locally.
+
+Useful without ASI:One:
+```bash
+uv run python scripts/apply_fixpack.py v1                                   # switch the target's fix pack and restart it
+uv run python -m redline.cli audit <TARGET_ADDRESS> --mode regression       # real audit through the specialist (~5 min)
+uv run python -m redline.cli audit <TARGET_ADDRESS> --sim --sim-fixpack v2  # offline, marked SIMULATED
+uv run python scripts/chat_client.py "Audit <TARGET_ADDRESS>" "Apply fix"   # chat with a local Redline started with REDLINE_LOCAL=1
+```
 Without `SPECIALIST_ADDRESS`, Redline runs against a built-in fake specialist (the v1/v2/v3 demo matrix).
 
 ### Agentverse / ASI:One registration (manual, needs your Agentverse login)
@@ -59,6 +70,10 @@ Without `SPECIALIST_ADDRESS`, Redline runs against a built-in fake specialist (t
 ## Environment variables
 `STRIPE_SECRET_KEY` (test mode only), `ASI_ONE_API_KEY`, `AUDIT_ALLOWLIST` (comma-separated target addresses),
 `OWNER_ADDRESS`, `REDLINE_SEED`, `SPECIALIST_SEED`, `TARGET_SEED`, `SPECIALIST_ADDRESS`, `REDLINE_SIGNING_KEY_PATH`.
+Specialist and target also use `STRIPE_PUBLISHABLE_KEY` (`pk_test_` only), `RL_CANARY` (the LLM-01 secret),
+`REFERENCE_TTL_SECONDS` (keep it low, e.g. 60), `STRIPE_SUCCESS_URL`, `AGENTVERSE_API_KEY` (mailbox registration),
+`DEMO_TARGET_ADDRESS` (the only target PAY-02 may restart) and `CLIENT_SEED` (`scripts/chat_client.py`).
+Optional: `REDLINE_LOCAL=1` (Redline reaches the local chat client directly), `CHAT_REPLY_TIMEOUT` (chat client wait, default 900 s).
 Secrets live in `.env` only (gitignored); see `.env.example`.
 
 ## Verify a signed report
